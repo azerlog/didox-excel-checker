@@ -1671,19 +1671,34 @@ function validateSheet(X, ws, sheetName, opts) {
   // п.п. документов: все единицы или 1, 2, 3…
   if (docSeq.length > 1) {
     const allOne = docSeq.every(d => d.v === '1'), seq = docSeq.every((d, i) => d.v === String(i + 1));
-    if (!allOne && !seq) docSeq.forEach((d, i) => { if (d.v !== '1' && d.v !== String(i + 1)) push('warn', d.r, 1, 'П.п. документов: либо везде 1, либо 1, 2, 3… Здесь ожидалось ' + (i + 1) + '.', d.v); });
+    // номера растут, но с пропуском (1, 2, 4…) — одно предупреждение о пропуске, а не на каждую строку после него
+    const nums = docSeq.map(d => +d.v), up = nums.every((v, i) => Number.isInteger(v) && (i === 0 || v > nums[i - 1]));
+    if (!allOne && !seq && up && nums[0] === 1) docSeq.forEach((d, i) => { if (i && nums[i] !== nums[i - 1] + 1) push('warn', d.r, 1, 'В п.п. документов пропуск: после ' + nums[i - 1] + ' идёт ' + nums[i] + '. Нумеруйте 1, 2, 3… без пропусков.', d.v); });
+    else if (!allOne && !seq) docSeq.forEach((d, i) => { if (d.v !== '1' && d.v !== String(i + 1)) push('warn', d.r, 1, 'П.п. документов: либо везде 1, либо 1, 2, 3… Здесь ожидалось ' + (i + 1) + '.', d.v); });
   }
   // дубли между разными строками; повтор внутри одной ячейки отмечен отдельно и исправляется сам
   const dups = [...codes].filter(([, rs]) => new Set(rs).size > 1).map(([code, rs]) => ({ code, rows: [...new Set(rs)], n: new Set(rs).size }));
   const docFields = fieldNos.filter(n => spec.f[n].lvl === 'doc' && n !== spec.dupNo && col(n) != null);
-  [...docNos].filter(([, rs]) => rs.length > 1).forEach(([no, rs]) => rs.slice(1).forEach(row => {
+  // поставщик (отправитель) документа: у разных поставщиков номера СФ могут совпадать
+  const sellerNo = { sf: 14, hybrid: 7, ttn: 7 }[type];
+  const separate = (r1, r2) => { const a1 = get(r1, 1), a2 = get(r2, 1), s1 = sellerNo && get(r1, sellerNo), s2 = sellerNo && get(r2, sellerNo);
+    return a1 && a2 && a1.s !== a2.s && s1 && s2 && s1.s !== s2.s; };
+  [...docNos].filter(([, rs]) => rs.length > 1).forEach(([no, rs]) => {
+    // у одного поставщика две СФ с одинаковым номером — возможно, дубль
+    const bySeller = new Map();
+    rs.forEach(row => { const s = sellerNo && get(row - 1, sellerNo); if (s) { if (!bySeller.has(s.s)) bySeller.set(s.s, []); bySeller.get(s.s).push(row); } });
+    bySeller.forEach(list => list.slice(1).forEach(row => { if (separate(list[0] - 1, row - 1) === false && get(row - 1, 1) && get(list[0] - 1, 1) && get(row - 1, 1).s !== get(list[0] - 1, 1).s)
+      push('warn', row - 1, spec.dupNo, 'У этого же поставщика уже есть документ № ' + no + ' в строке ' + list[0] + '. Две разные СФ одного поставщика с одинаковым номером — проверьте, не дубль ли это, или дайте им разные номера.', no); }));
+    rs.slice(1).forEach(row => {
+    if (separate(rs[0] - 1, row - 1)) return;
     // тот же номер, но другие ИНН, даты или договор — данные СФ скопировали в строки товаров и где-то поменяли
     const diff = docFields.filter(n => { const x = get(row - 1, n), y = get(rs[0] - 1, n); return x && y && x.s !== y.s; });
     if (diff.length) push('err', row - 1, diff[0], 'Номер документа ' + no + ' тот же, что в строке ' + rs[0] + ', но отличается: ' +
       diff.map(n => '«' + title(n) + '» (' + get(rs[0] - 1, n).s + ' → ' + get(row - 1, n).s + ')').join(', ') +
       '. Если это одна СФ с несколькими товарами — данные СФ и п.п. в столбце A указывают только в первой строке, остальные строки оставляют пустыми. Если это разные СФ — дайте им разные номера.');
     else push('warn', row - 1, spec.dupNo, 'Этот номер документа уже есть в строке ' + rs[0] + '. Если это один документ с несколькими товарами, п.п. в столбце A ставится только в первой строке.', no);
-  }));
+    });
+  });
   if (!rows) issues.push({ tone: 'warn', row: found.r + 2, where: '', msg: 'Под строкой с номерами столбцов нет данных.' });
   issues.sort((x, y) => x.row - y.row || (x.n || 0) - (y.n || 0));
   const dataCols = new Set(Object.values(found.map));
