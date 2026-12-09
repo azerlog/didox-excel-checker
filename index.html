@@ -1162,7 +1162,7 @@ const SPECS = {
       68: F('Период СФ от', 'doc', 0, 'date'), 69: F('Период СФ до', 'doc', 0, 'date'),
       73: F('Отпуск лекарств', 'item', 0, 'enum', ['1', '2'])
     },
-    sums: { qty: 52, price: 53, excise: 55, cost: 56, rate: 57, vat: 58, total: 59 }
+    sums: { qty: 52, price: 53, excise: 55, cost: 56, rate: 57, vat: 58, total: 59 }, poa: [8, 9], docDates: [5, 7]
   },
   ttn: {
     name: 'ТТН', max: 63, item: 50, cargo: 33, dupNo: 3, qty: 55, prec: 5,
@@ -1234,7 +1234,7 @@ const SPECS = {
       67: F('Общее расстояние', 'doc', 1, 'num'), 68: F('Стоимость доставки (в сумах)', 'doc', 1, 'num'),
       69: F('Брутто (всего)', 'doc', 1, 'num'), 70: F('Нетто (всего)', 'doc', 1, 'num')
     },
-    sums: { qty: 53, price: 54, excise: 56, cost: 57, rate: 58, vat: 59, total: 60 }, weight: [69, 70], weightDoc: true
+    sums: { qty: 53, price: 54, excise: 56, cost: 57, rate: 58, vat: 59, total: 60 }, weight: [69, 70], weightDoc: true, poa: [40, 41], docDates: [4, 6]
   },
   free: {
     name: 'Произвольный документ', max: 12, perRow: true,
@@ -1618,6 +1618,22 @@ function validateSheet(X, ws, sheetName, opts) {
         if (vatOff && vatI && !isNaN(t0) && Math.abs(t0 - c2 * 1.12) <= 1) { v2 = +(t0 - c2).toFixed(2); fix(r, S.vat, vatI, String(v2), 'сумма НДС = стоимость с НДС − стоимость поставки (12%)'); }
         else if (totI && !vatOff && !isNaN(c2) && !isNaN(v2) && Math.abs(t0 - c2 - v2) > 0.05) fix(r, S.total, totI, String(+(c2 + v2).toFixed(2)), 'пересчитано: стоимость поставки + НДС');
         if (!isNaN(cost) && !isNaN(vat) && !isNaN(tot) && Math.abs(tot - cost - vat) > 0.05) push('warn', r, S.total, 'Должно быть «Стоимость поставки + НДС» = ' + money(cost + vat) + '.', get(r, S.total).raw);
+      }
+    }
+    // дата договора не позже даты документа — иначе Didox: «Shartnoma sanasi hisob-faktura sanasidan katta bo‘lmasligi kerak»
+    if (newDoc && spec.docDates) {
+      const [ds, dc] = spec.docDates, D0 = get(r, ds), C0 = get(r, dc), ymd = s => s.split('.').reverse().join('');
+      if (D0 && C0 && validDate(D0.s) && validDate(C0.s) && ymd(C0.s) > ymd(D0.s))
+        push('warn', r, dc, 'Дата договора ' + C0.s + ' позже даты документа ' + D0.s + ' — Didox может не принять: «договор не может быть позже СФ». Проверьте дату СФ или договора.', C0.raw);
+    }
+    // номер доверенности без даты: Didox требует данные доверенности; текст ошибки из прошлого отчёта загрузки — убираем
+    if (newDoc && spec.poa) {
+      const [pn, pd] = spec.poa, N0 = get(r, pn);
+      if (N0 && !get(r, pd)) {
+        if (!/\d/.test(N0.s) || N0.s.length > 40 || /error|status|gateway|ошибк|не найден|xato|topilmadi|muvaffaqiyatsiz|муваффақиятсиз/i.test(N0.s)) {
+          push('err', r, pn, 'В номере доверенности не номер, а текст — похоже на ошибку из прошлого отчёта загрузки. Из-за него Didox требует данные доверенности.', N0.raw);
+          fix(r, pn, N0, null, 'убран текст, который не является номером доверенности');
+        } else push('err', r, pd, 'Указан номер доверенности без даты — Didox потребует данные доверенности. Укажите дату или очистите номер.');
       }
     }
     if (spec.weight && (spec.weightDoc ? newDoc : isItem)) {
