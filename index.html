@@ -1383,7 +1383,7 @@ function checkValue(f, i, prec, add) {
       break;
     case 'date':
       if (i.isDate) add('err', 'Дата в формате даты Excel — нужен Текстовый формат ячейки (ДД.ММ.ГГГГ).');
-      else if (i.num && i.v >= 36526 && i.v < 73051) add('err', 'Дата записана числом Excel (' + Math.floor(i.v) + ') — нужен текст ДД.ММ.ГГГГ.');
+      else if (dateSerial(i) != null) add('err', 'Дата записана числом Excel (' + Math.floor(dateSerial(i)) + ') — нужен текст ДД.ММ.ГГГГ.');
       else if (!validDate(s)) add('err', 'Дата должна быть текстом ДД.ММ.ГГГГ, например 01.07.2025.');
       break;
     case 'pos': case 'num': case 'money': case 'coord': {
@@ -1404,6 +1404,11 @@ function checkValue(f, i, prec, add) {
 
 // Безопасное исправление: вернёт [новое значение, что сделано] или null, если исправлять нечего или нельзя
 const pad2 = n => String(n).padStart(2, '0');
+// число дней Excel (2000–2099 годы) — числом в ячейке или текстом «46280» / «46280.706»
+function dateSerial(i) {
+  const v = i.num ? i.v : /^\d{5}([.,]\d+)?$/.test(i.s) ? Number(i.s.replace(',', '.')) : NaN;
+  return v >= 36526 && v < 73051 ? v : null;
+}
 function fixValue(X, f, i, prec) {
   const s = i.s;
   if (STRICT[f.t]) {
@@ -1421,7 +1426,9 @@ function fixValue(X, f, i, prec) {
     case 'date': {
       if (i.isDate) { const d = X.SSF.parse_date_code(i.v); if (d && d.y) return [pad2(d.d) + '.' + pad2(d.m) + '.' + d.y, 'дата Excel переведена в текст ДД.ММ.ГГГГ']; }
       // дата без формата даты — Excel хранит её числом дней (46323 = 28.10.2026); берём только 2000–2099 годы
-      if (i.num && i.v >= 36526 && i.v < 73051) { const d = X.SSF.parse_date_code(i.v); if (d && d.y) return [pad2(d.d) + '.' + pad2(d.m) + '.' + d.y, 'дата записана числом Excel (' + Math.floor(i.v) + ') — переведена в текст ДД.ММ.ГГГГ']; }
+      // или текстом «46280.7060995» (число Excel с временем, скопированное как текст)
+      const ser = dateSerial(i);
+      if (ser != null) { const d = X.SSF.parse_date_code(Math.floor(ser)); if (d && d.y) return [pad2(d.d) + '.' + pad2(d.m) + '.' + d.y, 'дата записана числом Excel (' + Math.floor(ser) + ') — переведена в текст ДД.ММ.ГГГГ']; }
       if (!validDate(s)) {
         let m = s.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/), c = null;
         if (m) c = pad2(m[1]) + '.' + pad2(m[2]) + '.' + m[3];
