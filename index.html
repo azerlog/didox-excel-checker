@@ -1760,13 +1760,17 @@ function validateSheet(X, ws, sheetName, opts) {
       let costRe = false;
       const reCost = (why) => {
         const c = Math.round((q * toNum(cur(r, S.price)) + (isNaN(ex) ? 0 : ex) + Number.EPSILON) * 100) / 100, ci = get(r, S.cost);
-        if (!ci || Math.abs(c - toNum(ci.s)) <= 0.004) return true;
+        if (!ci || (Math.abs(c - toNum(ci.s)) <= 0.004 && decimals(ci.s) <= 2)) return true;
         if (Math.abs(c - toNum(ci.s)) > q * 0.005 + 0.01) return false;   // больше, чем даёт округление цены, — не угадываем
         fix(r, S.cost, ci, String(c), why); costRe = true; return true;
       };
       const pfx = fixes.get(addr(r, S.price));
       if (pfx && /округлена/.test(pfx.why) && q > 0 && !isNaN(cost) && !reCost('пересчитано: количество × округлённая цена'))
         push('warn', r, S.cost, 'После округления цены до ' + (spec.prec || 2) + ' знаков «Количество × Цена» = ' + money(q * toNum(pfx.val) + (isNaN(ex) ? 0 : ex)) + ' — не сходится со стоимостью. Проверьте цену и стоимость.', get(r, S.cost).raw);
+      // в СФ суммы — до 2 знаков после запятой: «223214.285714286» → количество × цена, НДС и итог от неё
+      const long2 = n => { const i = n && get(r, n); return !!i && decimals(i.s) > 2; };
+      const longSums = (spec.prec || 2) === 2 && (long2(S.cost) || long2(S.vat) || long2(S.total));
+      if (!costRe && longSums && q > 0 && !isNaN(cost) && !isNaN(toNum(cur(r, S.price)))) reCost('до 2 знаков после запятой: количество × цена');
       if (!isNaN(q) && !isNaN(pr) && !isNaN(cost)) {
         const base = q * pr, withEx = base + (isNaN(ex) ? 0 : ex);
         if (Math.abs(cost - base) > 0.05 && Math.abs(cost - withEx) > 0.05) {
@@ -1800,11 +1804,13 @@ function validateSheet(X, ws, sheetName, opts) {
         // Если не сходится ни то, ни другое — не угадываем, остаётся предупреждение
         const vatOff = rateNow === '12' && !isNaN(c2) && !isNaN(v2) && Math.abs(v2 - c2 * 0.12) > 1;
         // стоимость пересчитана от цены — НДС по ставке и итог тоже пересчитываем, до копеек
-        if (costRe && vatI && /^\d+(\.\d+)?$/.test(rateNow)) {
+        // если НДС не соответствует ставке — суммы не трогаем, остаётся предупреждение (не угадываем, что неверно)
+        const vatFits = !/^\d+(\.\d+)?$/.test(rateNow) || isNaN(v2) || Math.abs(v2 - c2 * Number(rateNow) / 100) <= 1;
+        if ((costRe || longSums) && vatFits && vatI && /^\d+(\.\d+)?$/.test(rateNow) && decimals(String(c2)) <= 2) {
           const nv = Math.round((c2 * Number(rateNow) + Number.EPSILON)) / 100, nt = Math.round((c2 + nv) * 100) / 100;
           if (Math.abs(nv - v2) > 0.004 || decimals(vatI.s) > 2) fix(r, S.vat, vatI, String(nv), 'пересчитано: стоимость поставки × ' + rateNow + '%');
           if (totI && (Math.abs(nt - t0) > 0.004 || decimals(totI.s) > 2)) fix(r, S.total, totI, String(nt), 'пересчитано: стоимость поставки + НДС');
-        } else if (costRe && totI && !isNaN(v2) && Math.abs(c2 + v2 - t0) > 0.004) fix(r, S.total, totI, String(Math.round((c2 + v2) * 100) / 100), 'пересчитано: стоимость поставки + НДС');
+        } else if ((costRe || longSums) && vatFits && totI && !isNaN(v2) && decimals(String(c2)) <= 2 && (Math.abs(c2 + v2 - t0) > 0.004 || decimals(totI.s) > 2)) fix(r, S.total, totI, String(Math.round((c2 + v2) * 100) / 100), 'пересчитано: стоимость поставки + НДС');
         else if (vatOff && vatI && !isNaN(t0) && Math.abs(t0 - c2 * 1.12) <= 1) { v2 = +(t0 - c2).toFixed(2); fix(r, S.vat, vatI, String(v2), 'сумма НДС = стоимость с НДС − стоимость поставки (12%)'); }
         else if (totI && !vatOff && !isNaN(c2) && !isNaN(v2) && Math.abs(t0 - c2 - v2) > 0.05) fix(r, S.total, totI, String(+(c2 + v2).toFixed(2)), 'пересчитано: стоимость поставки + НДС');
         if (!isNaN(cost) && !isNaN(vat) && !isNaN(tot) && Math.abs(tot - cost - vat) > 0.05) push('warn', r, S.total, 'Должно быть «Стоимость поставки + НДС» = ' + money(cost + vat) + '.', get(r, S.total).raw);
